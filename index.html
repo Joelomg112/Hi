@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Assistant</title>
+<style>
+:root{--bg:#0f1115;--card:#1a1d24;--line:#262a33;--fg:#e8eaf0;--mute:#8b92a5;--acc:#6f8fff}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);overflow-x:auto}
+header b{margin-right:auto;white-space:nowrap}
+.pill{background:var(--card);color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:6px 12px;cursor:pointer;white-space:nowrap;font:inherit}
+.pill.on{color:#fff;background:var(--acc);border-color:var(--acc)}
+#log{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:10px 13px;border-radius:14px;background:var(--card);white-space:pre-wrap;word-break:break-word}
+.m.u{align-self:flex-end;background:var(--acc);color:#fff}
+.m img,.m video{max-width:100%;border-radius:10px;display:block;margin-top:6px}
+pre{background:#0a0c10;padding:10px;border-radius:8px;overflow-x:auto;white-space:pre;margin:6px 0}
+code{font-family:ui-monospace,monospace;font-size:14px}
+form{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:10px;font:inherit;max-height:120px}
+.i{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:0 12px;font-size:18px;cursor:pointer}
+.go{background:var(--acc);color:#fff;border:0}
+</style>
+</head>
+<body>
+<header>
+  <b>✨ AI Assistant</b>
+  <button class="pill on" data-m="assistant">Assistant</button>
+  <button class="pill" data-m="coder">Coder</button>
+  <button class="pill" data-m="coach">Coach</button>
+  <button class="pill" id="bell">🔔</button>
+</header>
+<div id="log"></div>
+<form>
+  <input type="file" id="file" accept="image/*" hidden>
+  <button type="button" class="i" id="att" title="Attach image">🖼</button>
+  <button type="button" class="i" id="vid" title="Make a video">🎬</button>
+  <textarea rows="1" placeholder="Ask anything…"></textarea>
+  <button class="i go">➤</button>
+</form>
+<script>
+const $ = s => document.querySelector(s);
+const uid = localStorage.uid || (localStorage.uid = (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now()));
+const log = $('#log'), box = $('textarea');
+let mode = 'assistant', hist = [], img = null;
+
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const render = t => t.split(/```/).map((p, i) => i % 2
+  ? '<pre><code>' + esc(p.replace(/^[\w+-]*\n/, '')) + '</code></pre>'
+  : esc(p.trim()).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')).join('');
+const now = () => { const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+function add(role, html) {
+  const d = document.createElement('div');
+  d.className = 'm' + (role === 'user' ? ' u' : '');
+  d.innerHTML = html; log.append(d); log.scrollTop = log.scrollHeight; return d;
+}
+const API = ''; // '' if server.py serves this page; otherwise your backend URL, e.g. 'https://api.yoursite.com'
+const call = async (path, opt) => {
+  let r;
+  try { r = await fetch(API + path, opt); }
+  catch { throw new Error("Can't reach the AI server. Make sure it's running and API is set to its URL."); }
+  let j;
+  try { j = await r.json(); }
+  catch { throw new Error(`The AI server didn't reply correctly (HTTP ${r.status}). This page may not be connected to the backend.`); }
+  if (!r.ok) throw new Error(j.detail || 'Something went wrong.');
+  return j;
+};
+const post = (path, data) => call(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+add('bot', 'Hi! Pick a mode above. Attach a picture with 🖼, ask for a reminder, or tap 🎬 to make a video.');
+
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  mode = b.dataset.m;
+  document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b));
+});
+
+// images: shrink big photos before upload
+$('#att').onclick = () => $('#file').click();
+$('#file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const im = new Image();
+  im.onload = () => {
+    const s = Math.min(1, 1024 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = im.width * s; c.height = im.height * s;
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    img = c.toDataURL('image/jpeg', .85); $('#att').textContent = '✅';
+  };
+  im.src = URL.createObjectURL(f); e.target.value = '';
+};
+
+$('#vid').onclick = () => { box.value = '/video ' + box.value.replace(/^\/video /, ''); box.focus(); };
+box.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) { e.preventDefault(); $('form').requestSubmit(); } };
+
+async function makeVideo(p) {
+  add('user', '🎬 ' + esc(p));
+  const w = add('bot', 'Generating video… this can take a few minutes.');
+  try {
+    const j = await post('/api/video', {prompt: p});
+    w.innerHTML = `<video src="${esc(j.url)}" controls playsinline></video>`;
+  } catch (err) { w.textContent = '⚠️ ' + err.message; }
+}
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const text = box.value.trim(); if (!text && !img) return;
+  box.value = '';
+  if (text.startsWith('/video ')) return makeVideo(text.slice(7));
+  add('user', esc(text) + (img ? `<img src="${img}">` : ''));
+  hist.push({role: 'user', content: text || 'Describe this image.', images: img ? [img.split(',')[1]] : []});
+  img = null; $('#att').textContent = '🖼';
+  const w = add('bot', '…');
+  try {
+    const j = await post('/api/chat', {uid, mode, now: now(), messages: hist});
+    hist.forEach(m => m.images = []);
+    hist.push({role: 'assistant', content: j.reply});
+    w.innerHTML = render(j.reply);
+  } catch (err) { w.textContent = '⚠️ ' + err.message; }
+};
+
+// reminders: check every 20s while the page is open
+let rem = [];
+const loadRem = async () => rem = await call('/api/reminders?uid=' + uid);
+setInterval(async () => {
+  try { await loadRem(); } catch { return; }
+  for (const r of rem) if (new Date(r.due) <= new Date()) {
+    await call(`/api/reminders/${r.id}?uid=${uid}`, {method: 'DELETE'});
+    add('bot', '🔔 Reminder: ' + esc(r.text));
+    if (window.Notification && Notification.permission === 'granted') new Notification('Reminder', {body: r.text});
+  }
+}, 20000);
+$('#bell').onclick = async () => {
+  if (window.Notification) Notification.requestPermission();
+  try { await loadRem(); } catch (err) { return add('bot', '⚠️ ' + err.message); }
+  add('bot', rem.length ? '🔔 Upcoming:\n' + rem.map(r => `• ${r.due.replace('T', ' ')} — ${esc(r.text)}`).join('\n') : 'No upcoming reminders.');
+};
+</script>
+</body>
+</html>
